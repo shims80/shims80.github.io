@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [enduro-github-pages.zip, shimon-website.zip.b64, recipes-site.zip, wines-github-pages.zip, .github/workflows/enduro-pages.yml]
+    paths: [enduro-github-pages.zip, shimon-website.zip.b64, recipes-site.zip, wines-github-pages.zip, 'site-locales-*.zip', .github/scripts/install-site-locales.py, .github/workflows/enduro-pages.yml]
 
 permissions:
   contents: read
@@ -49,6 +49,8 @@ jobs:
           unzip -tq wines-github-pages.zip
           unzip -q wines-github-pages.zip -d _site
           test -f _site/wines/index.html
+      - name: Install complete recipe and wine locales
+        run: python3 .github/scripts/install-site-locales.py _site
       - name: Upload the Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
