@@ -1,4 +1,4 @@
-name: Publish Enduro to GitHub Pages
+name: Publish portfolio and old-site redirects
 
 on:
   workflow_dispatch:
@@ -16,11 +16,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Check out the site archive
         uses: actions/checkout@v6
@@ -28,33 +25,108 @@ jobs:
           persist-credentials: false
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
-      - name: Extract the static site
+      - name: Preserve the portfolio and generate known redirect pages
         run: |
-          set -eu
-          unzip -tq enduro-github-pages.zip
-          unzip -q enduro-github-pages.zip -d _site
-          test -f _site/index.html
-          test -f _site/en/index.html
-          test ! -e _site/shimon
-          base64 -d shimon-website.zip.b64 > "$RUNNER_TEMP/shimon-website.zip"
-          unzip -tq "$RUNNER_TEMP/shimon-website.zip"
-          unzip -q "$RUNNER_TEMP/shimon-website.zip" -d _site
-          test -f _site/shimon/index.html
-          test -f _site/shimon/en/index.html
-          test ! -e _site/recipes
-          unzip -tq recipes-site.zip
-          unzip -q recipes-site.zip -d _site
-          test -f _site/recipes/index.html
-          test ! -e _site/wines
-          unzip -tq wines-github-pages.zip
-          unzip -q wines-github-pages.zip -d _site
-          test -f _site/wines/index.html
-      - name: Install complete recipe and wine locales
-        run: python3 .github/scripts/install-site-locales.py _site
+          python3 - <<'PY'
+          from html import escape
+          from pathlib import Path, PurePosixPath
+          from urllib.parse import quote
+          from zipfile import ZipFile
+          import base64
+          import io
+          import json
+          import stat
+
+          root = Path('_site').resolve()
+          root.mkdir()
+          (root / '.nojekyll').touch()
+
+          def path_for(name):
+              relative = PurePosixPath(name)
+              assert not relative.is_absolute() and '..' not in relative.parts, name
+              path = root.joinpath(*relative.parts)
+              assert path.resolve().is_relative_to(root), name
+              return path
+
+          def redirect(destination):
+              safe = escape(destination, quote=True)
+              js = json.dumps(destination)
+              return (
+                  '<!doctype html>\n<html lang="he" dir="rtl"><head><meta charset="utf-8">'
+                  '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                  f'<link rel="canonical" href="{safe}"><title>האתר עבר לכתובת חדשה</title>'
+                  f'<script>location.replace({js} + location.search + location.hash);</script>'
+                  '</head><body><main><h1>האתר עבר לכתובת חדשה</h1>'
+                  f'<p><a href="{safe}">להמשך לאתר החדש</a></p></main></body></html>\n'
+              )
+
+          def pages(zip_name):
+              with ZipFile(zip_name) as source:
+                  for item in source.infolist():
+                      assert not stat.S_ISLNK(item.external_attr >> 16), item.filename
+                      if not item.is_dir() and item.filename.endswith('.html'):
+                          yield item.filename
+
+          def add(name, prefix, old_prefix=''):
+              assert name.startswith(old_prefix), name
+              target = name[len(old_prefix):]
+              if target == 'index.html':
+                  target = ''
+              elif target.endswith('/index.html'):
+                  target = target[:-len('index.html')]
+              dest = prefix + quote(target, safe='/')
+              path = path_for(name)
+              assert name != '404.html' and name.split('/')[0] not in {'shimon', 'vacations'}, name
+              assert not path.exists(), name
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_text(redirect(dest), encoding='utf-8')
+
+          portfolio = base64.b64decode(Path('shimon-website.zip.b64').read_bytes())
+          with ZipFile(io.BytesIO(portfolio)) as source:
+              assert source.testzip() is None
+              for item in source.infolist():
+                  assert item.filename.startswith('shimon/') and not stat.S_ISLNK(item.external_attr >> 16)
+                  path = path_for(item.filename)
+                  if item.is_dir():
+                      path.mkdir(parents=True, exist_ok=True)
+                  else:
+                      assert not path.exists()
+                      path.parent.mkdir(parents=True, exist_ok=True)
+                      path.write_bytes(source.read(item))
+
+          for name in pages('enduro-github-pages.zip'):
+              if name != '404.html':
+                  add(name, 'https://e-enduro.github.io/')
+          for name in pages('recipes-site.zip'):
+              add(name, 'https://shimonrecipes.github.io/', 'recipes/')
+          for name in pages('wines-github-pages.zip'):
+              assert name.startswith('wines/')
+              add(name, 'https://shimonrecipes.github.io/')
+          for archive in sorted(Path('.').glob('site-locales-*.zip')):
+              for name in pages(archive):
+                  if name.startswith('recipes/'):
+                      add(name, 'https://shimonrecipes.github.io/', 'recipes/')
+                  elif name.startswith('wines/'):
+                      add(name, 'https://shimonrecipes.github.io/')
+                  else:
+                      raise ValueError(f'Unexpected locale page: {name}')
+
+          for path in ('shimon/index.html', 'shimon/en/index.html', 'index.html', 'en/index.html', 'recipes/index.html', 'wines/index.html'):
+              assert (root / path).is_file(), path
+          assert not (root / 'vacations').exists() and not (root / '404.html').exists()
+          PY
       - name: Upload the Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
           path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
