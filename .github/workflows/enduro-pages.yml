@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [enduro-github-pages.zip]
+    paths: [enduro-github-pages.zip, shimon-website.zip.b64, .github/workflows/enduro-pages.yml]
 
 permissions:
   contents: read
@@ -35,6 +35,12 @@ jobs:
           unzip -q enduro-github-pages.zip -d _site
           test -f _site/index.html
           test -f _site/en/index.html
+          test ! -e _site/shimon
+          base64 -d shimon-website.zip.b64 > "$RUNNER_TEMP/shimon-website.zip"
+          unzip -tq "$RUNNER_TEMP/shimon-website.zip"
+          unzip -q "$RUNNER_TEMP/shimon-website.zip" -d _site
+          test -f _site/shimon/index.html
+          test -f _site/shimon/en/index.html
       - name: Upload the Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
